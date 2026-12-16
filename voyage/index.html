@@ -327,6 +327,7 @@ function home(){
  txt(v,0,y+7,n,'#076ba1',ink,15);txt(v,0,y,n,f,ink,13);txt(v,0,y,n,f,f,2)
  }c.restore()
  btn(200,589,295,65,U.resume?'ПРОДОЛЖИТЬ':'В ГАВАНЬ',()=>U.resume?resumeGame():hub(),0,25)
+ if(!U.resume)btn(200,644,222,31,'Аркада • 3 игры',()=>go('arcade'),3,15)
  if(U.resume)txt(U.resume.kind?labels[U.resume.g.m]:'Рикошет',200,644,15,white,ink)
  btn(79,691,111,53,U.resume?'Гавань':'Рикошет',U.resume?hub:map,1,15);btn(200,691,111,53,'Команда',()=>{selected=cast.indexOf(data.hero);go('crew')},1,16);btn(321,691,111,53,'Альбом',()=>go('book'),1,16)
 }
@@ -508,7 +509,7 @@ function play(){
 
 function draw(){
  buttons=[];bg()
- if(['hub','mission','halt','outcome'].includes(page)){adventureScreen();for(let f of fx)oval(f.x,f.y,3,3,f.f);return}
+ if(['arcade','hub','mission','halt','outcome'].includes(page)){adventureScreen();for(let f of fx)oval(f.x,f.y,3,3,f.f);return}
  if(page==='home')home()
  else if(page==='map')mapUI()
  else if(page==='crew')crew()
@@ -546,7 +547,7 @@ function draw(){
  if(page==='home'){from='home';go('settings')}else if(page==='play')pauseNow();else if(page==='map'){chapter=region;hub()}else go(page==='settings'?from:'home')
  },2,25)
  if(page==='play')txt((bonus?'Призмы ':trial?'Спринт ':'Остров ')+(level+1),195,33,19,white,ink)
- box(337,33,92,38,'#064e7e');star(313,33,14);txt(total()+'/288',351,33,13)
+ box(337,33,92,38,'#064e7e');star(313,33,14);txt(total()+'/396',351,33,13)
  for(let f of fx){c.globalAlpha=min(1,f.l*3);oval(f.x,f.y,4,4,f.f)}c.globalAlpha=1
  if(flash>0){c.fillStyle='rgba(6,64,100,'+flash+')';c.fillRect(0,0,400,780)}
 }
@@ -860,6 +861,7 @@ function adventureStep(dt){
 function beginTouch(e,x,y){
  if(page!=='mission'||hand||y<101||y>692)return
  hand={x,y,ox:x,oy:y,id:e.pointerId};canvas.setPointerCapture(e.pointerId)
+ if(G.m>=5)modules[G.m].act(G,x,y)
  if(G.m===1)G.ready=true
  if(G.m===4)defense.act(G,cell(x,y))
  if(G.m===3){let i=cell(x,y);if(i>=0&&G.tiles[i]>=0&&!G.own.includes(i))foam.act(G,G.tiles[i])}
@@ -872,6 +874,104 @@ function endTouch(e){
  }
  hand=null
 }
+
+labels.push('Близнецы','Светлячки','Каплепад')
+pitches.push('Открывай одинаковые пары','Зажги все огни на поле','Лови капли, обходи фиолетовые шары')
+function mixDeck(a,r){
+ for(let i=a.length-1;i>0;i--){
+  let j=Math.floor(r()*(i+1))
+  ;[a[i],a[j]]=[a[j],a[i]]
+ }
+ return a
+}
+function gridPoint(g,i){
+ return [200+(i%g.cols-(g.cols-1)/2)*g.size,392+(Math.floor(i/g.cols)-(g.rows-1)/2)*g.size]
+}
+function gridHit(g,x,y){
+ return g.tiles.findIndex((_,i)=>{
+  let [a,b]=gridPoint(g,i)
+  return Math.max(Math.abs(x-a),Math.abs(y-b))<g.size/2
+ })
+}
+const twins={
+ init(g,r){
+  g.cols=4;g.rows=3+Math.floor(g.l/4);g.size=85
+  let faces=mixDeck([0,1,2,4,7,8,19,20,21,26],r).slice(0,g.rows*2)
+  g.tiles=mixDeck(faces.concat(faces),r)
+  g.open=[];g.found=[];g.wait=0;g.max=faces.length*2+4-g.l%4
+ },
+ act(g,x,y){
+  let i=gridHit(g,x,y)
+  if(i<0||g.wait||g.open.includes(i)||g.found.includes(i))return
+  g.open.push(i)
+  if(g.open.length===2){g.wait=.72;g.turns++}
+ },
+ update(g,dt){
+  if(!g.wait||(g.wait=Math.max(0,g.wait-dt)))return
+  let [a,b]=g.open
+  g.open=[]
+  if(g.tiles[a]===g.tiles[b]){
+   g.found.push(a,b)
+   for(let i of [a,b])echo(g,...gridPoint(g,i),mint,40)
+   if(g.found.length===g.tiles.length)return endGame(true,1+Number(g.max-g.turns>=2)+Number(g.max-g.turns>=4))
+  }
+  if(g.turns>=g.max)endGame(false)
+ }
+}
+// Presses commute and cancel in pairs. Keep the remaining solution for hints.
+function flipLights(g,i){
+ for(let j of [i,i-g.cols,i+g.cols,i-1,i+1]){
+  if(j>=0&&j<g.tiles.length&&Math.abs(j%g.cols-i%g.cols)<=1)g.tiles[j]=!g.tiles[j]
+ }
+ let k=g.path.indexOf(i)
+ if(k<0)g.path.push(i)
+ else g.path.splice(k,1)
+}
+const lanterns={
+ init(g,r){
+  g.cols=g.rows=3+Math.floor(g.l/4);g.size=340/g.cols
+  g.tiles=Array(g.cols*g.rows).fill(true);g.path=[];g.hint=-1
+  for(let i of mixDeck(g.tiles.map((_,i)=>i),r).slice(0,2+Math.floor(g.l/2)))flipLights(g,i)
+  if(g.tiles.every(Boolean))flipLights(g,0)
+  g.max=g.path.length+5
+ },
+ act(g,x,y){
+  let i=gridHit(g,x,y)
+  if(i<0)return
+  remember(g);flipLights(g,i);g.hint=-1;g.turns++
+  echo(g,...gridPoint(g,i),gold,g.size)
+  if(g.tiles.every(Boolean))endGame(true,g.turns<=g.max-5?3:g.turns<=g.max-2?2:1)
+  else if(g.turns>=g.max)endGame(false)
+ },
+ update(){}
+}
+const shower={
+ init(g,r){
+  g.x=g.target=200;g.hp=3;g.caught=0;g.need=9+g.l;g.drops=[];g.next=0
+  g.track=Array.from({length:120},(_,i)=>({x:60+70*Math.floor(5*r()),kind:i%4===2?1:i%9===8?2:0}))
+ },
+ act(g,x){g.ready=true;g.target=x},
+ update(g,dt){
+  if(!g.ready)return
+  if(hand)g.target=hand.x
+  g.x+=max(-540*dt,min(540*dt,max(50,min(350,g.target))-g.x))
+  if((g.next-=dt)<=0){
+   g.drops.push({...g.track[g.turns++%g.track.length],y:155})
+   g.next=.85-g.l*.028
+  }
+  for(let d of g.drops){
+   d.y+=dt*(166+g.l*10)
+   if(d.y<574)continue
+   let hit=Math.abs(d.x-g.x)<48
+   if(hit&&d.kind!==1){
+    g.caught=min(g.need,g.caught+(d.kind===2?2:1));echo(g,d.x,d.y,d.kind===2?gold:mint)
+   }else if(hit||d.kind!==1){g.hp--;echo(g,d.x,d.y,'#ff4979')}
+   if(!g.hp||g.caught>=g.need)return endGame(g.hp>0,g.hp)
+  }
+  g.drops=g.drops.filter(d=>d.y<574)
+ }
+}
+modules.push(twins,lanterns,shower)
 
 const palette=['#ff527f','#1dd4ff','#ffc528','#68d63b','#a577ff'],symbols=['♥','◆','★','✦','●']
 function tag(x,y,w,h,label,n=15){
@@ -912,8 +1012,9 @@ function harbor(){
  })
  function visit(m){U.chapter=chapter;save();if(!m){region=chapter;sprint=false;go('map')}else focusGame(m,chapter)}
  let count=marks.slice(1).filter(Boolean).length
- tag(200,644,325,35,'Маяки  '+count+'/4     •     Звёзды  '+(total())+'/288',15)
- btn(200,714,316,55,U.badges[chapter]?'Шторм пройден  ✓':count>=2?'Шторм • четыре этапа':'Шторм • зажги два маяка',count>=2?()=>focusGame(1,chapter,1):()=>tell('Победи в двух новых режимах'),count>=2?0:2,17)
+ tag(200,644,325,35,'Маяки  '+count+'/4     •     Звёзды  '+(total())+'/396',15)
+ btn(107,714,178,55,'Аркада  •  3 игры',()=>go('arcade'),3,16)
+ btn(294,714,166,55,U.badges[chapter]?'Шторм ✓':count>=2?'Шторм ×4':'Шторм '+count+'/2',count>=2?()=>focusGame(1,chapter,1):()=>tell('Зажги два маяка в гавани'),count>=2?0:2,16)
  if(timer>0)tag(200,645,350,37,notice)
 }
 function slab(i,f='#c4f0f3'){
@@ -923,6 +1024,7 @@ function slab(i,f='#c4f0f3'){
 }
 function missionPaint(){
  let g=G,{m,l}=g
+ if(m>=5)return arcadePaint(g)
  let base=['','#a6f2de','#728ad8','#44c4ce','#9de483'][m]
  box(200,400,383,564,'#064570','#153954',3,29)
  box(200,393,380,557,grad(114,558,white,base,'#088aa6'),'#fff',3,27)
@@ -1013,6 +1115,7 @@ function missionPaint(){
 }
 function pauseNow(){hand=null;checkpoint();go(page==='mission'?'halt':'pause')}
 function adventureScreen(){
+ if(page==='arcade'){arcadeMenu();return}
  if(page==='hub'){harbor();return}
  missionPaint()
  if(page==='mission')return
@@ -1020,19 +1123,123 @@ function adventureScreen(){
  let g=G,stop=page==='halt',won=g.stars>0
  box(200,394,346,430,grad(180,430,'#138eb5','#073967'),'#beffff',3,29)
  actor(stop||won?data.hero:73,200,246,154)
- txt(stop?'Пауза':won?g.series===4?'Шторм позади!':'Маяк зажжён!':'Ещё попытка?',200,280,25,white,ink)
+ txt(stop?'Пауза':won?g.series===4?'Шторм позади!' :g.m>=5?'Уровень пройден!':'Маяк зажжён!':'Ещё попытка?',200,280,25,white,ink)
  if(stop)txt('Игра сохранена',200,337,16)
  else for(let j=0;j<3;j++)star(136+j*64,337,24,j<g.stars?gold:'#5185a6')
- txt(stop?pitches[g.m]:won?g.series&&g.series<4?'Заряд команды  +'+g.relay:'Получено звёзд  +'+g.gain:g.m===4?'Монстрики добрались до крепости':g.m===1?'Берегись монстриков':'Закончились ходы',200,389,14)
+ txt(stop?pitches[g.m]:won?g.series&&g.series<4?'Заряд команды  +'+g.relay:'Получено звёзд  +'+g.gain:g.m===7?'Берегись фиолетовых шаров':g.m===4?'Монстрики добрались до крепости':g.m===1?'Берегись монстриков':'Закончились ходы',200,389,14)
  let chain=g.series>0&&g.series<4
- btn(200,451,282,54,stop?'Продолжить':!won?'Заново':chain?'Следующий этап':g.l===11||g.series?'В гавань':'Следующий регион',()=>{
+ btn(200,451,282,54,stop?'Продолжить':!won?'Заново':chain?'Следующий этап':g.l===11||g.series?'В гавань':g.m>=5?'Следующий уровень':'Следующий регион',()=>{
  if(stop)go('mission')
  else if(!won)focusGame(g.m,g.l,g.series)
  else if(chain)focusGame(g.m+1,g.l,g.series+1)
  else if(g.l===11||g.series)hub()
  else focusGame(g.m,g.l+1)
  })
- btn(122,537,135,49,'Гавань',hub,1,16)
+ btn(122,537,135,49,g.m>=5?'Аркада':'Гавань',g.m>=5?()=>go('arcade'):hub,1,16)
  btn(278,537,135,49,stop?'Настройки':'Повтор',()=>{if(stop){from='halt';go('settings')}else focusGame(g.m,g.l,g.series)},1,15)
+}
+
+function pearl(x,y,r,kind){
+ let col=['#20cfff','#ab53fe','#ffbf17'][kind]
+ let light=c.createRadialGradient(x-r*.35,y-r*.44,1,x,y,r)
+ light.addColorStop(0,white);light.addColorStop(.4,col);light.addColorStop(1,['#1362cd','#581695','#eb7200'][kind])
+ oval(x,y+3,r,r,'#02274a80')
+ oval(x,y,r,r,light,'#fff9',1.8)
+ oval(x-r*.42,y-r*.51,r*.23,r*.13,white)
+ if(kind===1){
+  for(let d of [-1,1]){
+   oval(x+6*d,y+1,5,6,white);oval(x+5*d,y+2,2,3,ink)
+   c.beginPath();c.moveTo(x+d*12,y-8);c.lineTo(x+d*2,y-3);paint(null,ink,3)
+  }
+ }else if(kind===2)star(x,y,r*.68,white)
+}
+function arcadeMenu(){
+ btn(39,44,48,46,'‹',hub,1,29)
+ txt('Аркада',200,44,30,white,ink,5)
+ btn(45,110,46,43,'‹',()=>switchChapter(-1),2,26)
+ btn(355,110,46,43,'›',()=>switchChapter(1),2,26)
+ function switchChapter(d){chapter=U.chapter=(chapter+d+12)%12;save()}
+ txt(regions[chapter],200,101,19,white,ink)
+ txt('Уровень '+(chapter+1)+' / 12',200,126,14,white,ink)
+ for(let m of [5,6,7]){
+  let y=240+188*(m-5),col=['#c65399','#009b99','#2985ed'][m-5]
+  box(200,y+5,358,168,ink,null,0,34)
+  box(200,y,358,168,grad(y-84,168,col,'#063562'),'#bdfaff',2,34)
+  let bob=data.reduced?0:4*sin(t*2+m)
+  if(m===5){
+   for(let d of [-1,1]){
+    c.save();c.translate(92+d*22,y+d*12+bob);c.rotate(d*.24)
+    box(0,0,66,88,'#fff7ea',gold,3,11);pic(19,0,0,78);c.restore()
+   }
+  }else if(m===6){
+   for(let i=0;i<6;i++)star(92+48*cos(i*PI/3),y+46*sin(i*PI/3),9+bob*.6,gold)
+   pic(8,92,y+bob,109)
+  }else{
+   pearl(60,y-31+bob,20,1);pearl(109,y-47+bob,16,2);pearl(135,y-9+bob,13,0)
+   pic(data.hero,91,y+24,105)
+  }
+  txt(labels[m],260,y-49,22,white,ink)
+  txt(['Собери пары','Зажги все огни','Поймай капли'][m-5],260,y-22,15)
+  for(let j=0;j<3;j++)star(230+j*30,y+4,12,j<(U.best[key(m,chapter)]||0)?gold:'#527598')
+  btn(260,y+45,165,43,'Играть',()=>focusGame(m,chapter),0,17)
+  buttons.push({x:200,y,w:354,h:163,fn:()=>focusGame(m,chapter)})
+ }
+ tag(200,742,240,36,'Звёзды аркады   '+[5,6,7].reduce((a,m)=>a+Array.from({length:12},(_,i)=>U.best[key(m,i)]||0).reduce((x,y)=>x+y),0)+' / 108')
+}
+function arcadePaint(g){
+ let m=g.m
+ btn(37,34,48,43,'Ⅱ',pauseNow,2,18)
+ txt(labels[m],197,35,22,white,ink)
+ tag(348,36,79,35,'№ '+(g.l+1),14)
+ tag(200,87,356,38,m===7?'Капли  '+g.caught+'/'+g.need+'       ♥ '+g.hp:
+ (m===5?'Пары  '+g.found.length/2:'Огни  '+g.tiles.filter(Boolean).length)+' / '+(m===5?g.tiles.length/2:g.tiles.length)+'      Ходы  '+g.turns+' / '+g.max,16)
+ box(200,396,380,550,grad(121,550,['#882b82','#272456','#115399'][m-5],'#021e45'),'#b8ffff',3,28)
+ let time=data.reduced?0:t
+ for(let j=0;j<31;j++){
+  let x=28+(j*79)%344,y=642-(j*41+time*(7+j%8))%490
+  oval(x,y,2+j%5,2+j%5,'#ffffff0d','#ffffff35',1)
+ }
+ if(m===7){
+  for(let i=0;i<5;i++){
+   let x=60+i*70
+   box(x,390,63,496,'#9befff0c')
+   oval(x,157,25,8,'#002249','#67dafc')
+  }
+  for(let d of g.drops){
+   box(d.x,d.y-15,19,46,'#ffffff21');pearl(d.x,d.y,20,d.kind)
+  }
+  box(g.x,620,85,14,'#24e9ff',white)
+  pic(data.hero,g.x,590,87)
+  if(!g.ready){
+   tag(200,349,298,54,'Веди героя пальцем',20)
+   txt('Коснись поля для старта',200,402,16)
+  }
+  pearl(64,724,16,0);txt('+1',98,724)
+  pearl(176,724,16,2);txt('+2',210,724)
+  pearl(286,724,16,1);txt('−1 ♥',334,724)
+ }else{
+  g.tiles.forEach((v,i)=>{
+   let [x,y]=gridPoint(g,i),d=g.size-7
+   box(x,y+4,d,d,'#041638',null,0,15)
+   if(m===5){
+    let done=g.found.includes(i),up=done||g.open.includes(i)
+    box(x,y,d,d,up?done?'#80eacb':'#fff4c4':grad(y-39,78,'#b776ff','#5637bb'),up?mint:'#e3c2ff',2,15)
+    if(up)pic(v,x,y,done?62:79)
+    else{box(x,y,d-10,d-10,null,'#ffffff5e',1,11);star(x,y,19,'#fff9',4)}
+    if(done)oval(x+25,y-24,6,6,mint,white)
+   }else{
+    box(x,y,d,d,v?'#ffad38':'#27417b',i===g.hint?mint:v?'#ffec92':'#5375aa',i===g.hint?5:2,15)
+    oval(x,y,d*.36,d*.36,v?'#ffdd61':'#162757')
+    star(x,y,d*(.25+.02*sin(time*3+i)),v?white:'#436195',4)
+   }
+  })
+  if(m===5)tag(200,721,336,43,pitches[m],16)
+  else{
+   txt('Нажми, чтобы переключить крест огней',200,694,15,white,ink)
+   btn(112,738,161,44,'Подсказка',()=>g.hint=g.path[0],3,16)
+   btn(288,738,161,44,'Отменить ход',backStep,1,16)
+  }
+ }
+ for(let a of g.rings)oval(a.x,a.y,a.size*(1-a.time/.38),a.size*(1-a.time/.38),null,a.col,3)
 }
 </script></html>
